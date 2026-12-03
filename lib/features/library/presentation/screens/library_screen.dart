@@ -12,6 +12,7 @@ import 'package:savebox/features/library/domain/entities/saved_item.dart';
 import 'package:savebox/features/library/domain/repositories/library_repository.dart';
 import 'package:savebox/features/library/presentation/widgets/library_item_card.dart';
 import 'package:savebox/features/library/presentation/widgets/library_item_detail_sheet.dart';
+import 'package:savebox/features/saving/presentation/widgets/quick_save_sheet.dart';
 
 /// Library tab screen supporting platform/category/favorite filtering, sorting,
 /// honest unconfigured-cloud and empty states, and item detail/metadata editing.
@@ -77,6 +78,11 @@ class LibraryScreen extends ConsumerWidget {
             ],
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        tooltip: 'Quick Save',
+        onPressed: () => QuickSaveSheet.show(context),
+        child: const Icon(Icons.add_link),
       ),
       body: Column(
         children: [

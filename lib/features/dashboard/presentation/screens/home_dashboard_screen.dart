@@ -17,6 +17,7 @@ import 'package:savebox/features/dashboard/presentation/widgets/platform_filter_
 import 'package:savebox/features/dashboard/presentation/widgets/quick_save_banner.dart';
 import 'package:savebox/features/dashboard/presentation/widgets/saved_item_card.dart';
 import 'package:savebox/features/dashboard/presentation/widgets/stats_summary_row.dart';
+import 'package:savebox/features/saving/presentation/widgets/quick_save_sheet.dart';
 
 /// SAVEBOX Home Dashboard displaying vault readiness, filters, collections,
 /// and recently saved content.
@@ -90,6 +91,7 @@ class HomeDashboardScreen extends ConsumerWidget {
             padding: AppSpacing.pagePadding,
             children: [
               QuickSaveBanner(
+                onQuickSaveTap: () => QuickSaveSheet.show(context),
                 onSearchTap: () => context.go(AppRoutes.search),
                 onInfoTap: () => _showShareSetupSheet(context),
               ),
@@ -194,10 +196,12 @@ class HomeDashboardScreen extends ConsumerWidget {
   void _showShareSetupSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (BuildContext context) {
         final ThemeData theme = Theme.of(context);
-        return Padding(
+        return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.lg,
             0,
@@ -214,7 +218,7 @@ class HomeDashboardScreen extends ConsumerWidget {
               ),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'Direct OS share-sheet capture for Instagram, YouTube, Facebook, Threads, Pinterest, X, and browsers will be enabled in Phase 3 (Saving Engine) alongside FastAPI metadata extraction.',
+                'OS share-sheet capture is wired for Android and iOS. See docs/SHARING_SETUP.md to finish iOS Share Extension signing, or use Quick Save anytime.',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: AppSpacing.md),

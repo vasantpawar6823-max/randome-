@@ -7,11 +7,13 @@ class QuickSaveBanner extends StatelessWidget {
   const QuickSaveBanner({
     required this.onSearchTap,
     required this.onInfoTap,
+    this.onQuickSaveTap,
     super.key,
   });
 
   final VoidCallback onSearchTap;
   final VoidCallback onInfoTap;
+  final VoidCallback? onQuickSaveTap;
 
   @override
   Widget build(BuildContext context) {
@@ -67,6 +69,16 @@ class QuickSaveBanner extends StatelessWidget {
             spacing: AppSpacing.xs,
             runSpacing: AppSpacing.xs,
             children: [
+              if (onQuickSaveTap != null)
+                FilledButton.tonalIcon(
+                  onPressed: onQuickSaveTap,
+                  icon: const Icon(Icons.add_link, size: 18),
+                  label: const Text('Quick Save'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: colors.onPrimary,
+                    foregroundColor: colors.primary,
+                  ),
+                ),
               FilledButton.tonalIcon(
                 onPressed: onSearchTap,
                 icon: const Icon(Icons.search, size: 18),

@@ -2,26 +2,26 @@
 
 Universal social media saved-content manager for saving, organizing, searching, and syncing links from Instagram, YouTube, Facebook, Threads, Pinterest, X, and the web.
 
-## Current Milestone: Phase 2 — Core UI Screens & Supabase Auth
+## Current Milestone: Phase 3 — Saving Engine & FastAPI Backend
 
-Implemented across Phase 1 & Phase 2:
-- Clean Architecture & feature-based modular folder structure under `lib/`
+Implemented across Phase 1 – Phase 3:
+- Clean Architecture & feature-based modular folder structure under `lib/` and FastAPI backend under `backend/`
 - Material 3 SAVEBOX Design System (`AppColors`, `AppTypography`, `AppSpacing`, `AppTheme`) with light/dark theme support and `SharedPreferences`-persisted `ThemeMode`
 - Stateful multi-tab navigation via `go_router` (`StatefulShellRoute.indexedStack`) across `/home`, `/library`, `/search`, `/collections`, and `/settings`, plus `/auth` with conditional auth redirect when `AppConfig.isCloudConfigured` is `true`
 - Safe nullable `SupabaseClient?` runtime bootstrap (`initializeSupabaseIfConfigured()` / `supabaseClientProvider`), `AuthScreen`, `AuthController`, and `SupabaseAuthRepository`
-- SAVEBOX Home Dashboard (`HomeDashboardScreen`) backed by `SupabaseDashboardRepository` when cloud is configured and authenticated, with clean empty/unconfigured fallback
-- Library (`LibraryScreen`) with platform, category, favorites, and archive filters, sort order, `url_launcher` link opening, and an edit-preserving `edited_fields` detail editor (`LibraryItemDetailSheet`) backed by `SupabaseLibraryRepository`
-- Collections (`CollectionsScreen`) with create, rename, and delete CRUD plus collection detail view backed by `SupabaseCollectionsRepository`
-- Search (`SearchScreen`) with PostgreSQL `tsvector` keyword full-text search (`SupabaseSearchRepository`) and an honest Phase 4 backend/`pgvector` notice for semantic search mode
-- Settings (`SettingsScreen`) with persisted `ThemeMode` selector, live account sign-in/sign-out status slot, cloud/API environment status from `AppConfig`, and Phase 5 offline storage placeholder
+- Saving Engine (`lib/features/saving/`): `UrlDetector` (platform detection, tracking-parameter stripping, URL canonicalization, and SHA-256 `canonicalUrlHash` parity with `backend/app/services/url_canonicalizer.py`), `FastApiSavingRepository`, `SavingController`, `ShareIntentCoordinator` (`receive_sharing_intent`), and `QuickSaveSheet` wired into `HomeDashboardScreen`, `LibraryScreen`, and `SaveboxApp`
+- Android (`AndroidManifest.xml` `singleTask` + `ACTION_SEND` `text/*`) and iOS (`Runner/Info.plist`, `ios/ShareExtension/ShareViewController.swift`, `ios/ShareExtension/Info.plist`) OS share-sheet configuration ([docs/SHARING_SETUP.md](docs/SHARING_SETUP.md))
+- FastAPI Saving Backend (`backend/`): Supabase JWT verification (`app/core/security.py`) + SSRF URL guards, URL canonicalization (`app/services/url_canonicalizer.py`), compliant OpenGraph/oEmbed metadata extraction (`app/services/metadata_extractor.py`), and `POST /api/v1/saves/ingest` + `GET /api/v1/saves/{item_id}/thumbnail-url` (`app/api/v1/saves.py`) with private Supabase Storage thumbnail uploads (`app/services/supabase_persistence.py`)
+- SAVEBOX Home Dashboard (`HomeDashboardScreen`), Library (`LibraryScreen` + `LibraryItemDetailSheet` preserving `edited_fields`), Collections CRUD (`CollectionsScreen`), Keyword FTS Search (`SearchScreen`), and Settings (`SettingsScreen`)
 - Supabase PostgreSQL schema migration ([supabase/migrations/0001_initial_schema.sql](supabase/migrations/0001_initial_schema.sql)) with `pgvector`, `tsvector` GIN FTS, HNSW vector index, `edited_fields` tracking, strict RLS policies, and private `thumbnails` Storage bucket
-- Verification suite: `flutter analyze` with 0 issues and 67 passing unit and widget tests under `test/`
+- Verification suite: `flutter analyze` with 0 issues, 103 passing Flutter unit and widget tests under `test/`, and 34 passing `pytest` tests under `backend/tests/`
 
 ## Architecture & Setup
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
 - [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md)
+- [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md)
 
 ## Running (Requires Flutter SDK)
 

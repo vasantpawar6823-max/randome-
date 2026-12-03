@@ -1,0 +1,10 @@
+[project]
+name = "savebox-backend"
+version = "0.3.0"
+description = "SAVEBOX FastAPI Saving Engine backend for URL canonicalization, compliant metadata extraction, duplicate detection, and Supabase persistence."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"

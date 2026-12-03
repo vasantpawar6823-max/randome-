@@ -9,7 +9,7 @@
    - Stateful shell navigation across 5 routes (`/home`, `/library`, `/search`, `/collections`, `/settings`)
    - SAVEBOX Home Dashboard with honest empty/unconfigured state and test suite
 
-2. **Phase 2 — Core UI Screens & Supabase Auth (Completed in this milestone)**
+2. **Phase 2 — Core UI Screens & Supabase Auth (Completed)**
    - Supabase PostgreSQL schema (`supabase/migrations/0001_initial_schema.sql`) with `pgvector`, `profiles`, `saved_items` (`canonical_url_hash` deduplication, `ai_category`, `edited_fields` jsonb, `tsvector` + GIN, `vector(1536)` + HNSW), `collections`, `collection_items`, `updated_at` triggers, strict RLS policies, and private `thumbnails` Storage bucket
    - Setup & runtime `--dart-define` guide (`docs/SUPABASE_SETUP.md`)
    - Nullable `SupabaseClient?` provider (`lib/core/supabase/`) driven by `AppConfig.isCloudConfigured` (no hardcoded keys or fake mock data)
@@ -21,9 +21,11 @@
    - Persisted `ThemeMode` via `SharedPreferences` (`theme_mode_provider.dart`) and `SettingsScreen` with environment status, offline placeholder, and live account status/actions
    - Verified with `flutter analyze` (0 issues) and 67 passing unit and widget tests
 
-3. **Phase 3 — Saving Engine & FastAPI Backend (Planned)**
-   - Android & iOS share intent integration (`receive_sharing_intent`)
-   - FastAPI `/api/v1/saves/ingest` endpoint with platform detection, URL canonicalization, duplicate hashing, OpenGraph/oEmbed extraction, and Supabase Storage thumbnail uploads
+3. **Phase 3 — Saving Engine & FastAPI Backend (Completed in this milestone)**
+   - Python FastAPI service (`backend/`) with Supabase JWT authentication, SSRF URL validation, platform detection & SHA-256 URL canonicalization (`app/services/url_canonicalizer.py`), compliant OpenGraph/oEmbed metadata extraction (`app/services/metadata_extractor.py`), and `POST /api/v1/saves/ingest` + `GET /api/v1/saves/{item_id}/thumbnail-url` (`app/api/v1/saves.py`) with private Supabase Storage thumbnail uploads
+   - Flutter Saving feature (`lib/features/saving/`): `UrlDetector`, `SaveIngestResult`, `SavingRepository`, `FastApiSavingRepository`, `SavingController`, `ShareIntentCoordinator` (`receive_sharing_intent`), and `QuickSaveSheet` (live `PlatformBadge` preview, optional notes, optional collection selector, honest unconfigured-backend banner, duplicate-save feedback) wired into `HomeDashboardScreen`, `LibraryScreen`, and `SaveboxApp`
+   - Mobile OS Share integration: Android `AndroidManifest.xml` (`singleTask` + `ACTION_SEND` `text/*`), iOS `Runner/Info.plist`, `ios/ShareExtension/ShareViewController.swift`, `ios/ShareExtension/Info.plist`, and `docs/SHARING_SETUP.md`
+   - Verified with `flutter analyze` (0 issues), 103 passing Flutter unit and widget tests (`test/`), and 34 passing `pytest` tests (`backend/tests/`)
 
 4. **Phase 4 — AI Intelligence (Planned)**
    - Backend-only Gemini/OpenAI enrichment (categories, hashtags, summary, embeddings)
