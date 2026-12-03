@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,8 +18,20 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = Field(default="")
     supabase_jwt_secret: str = Field(default="")
 
+    # Server-only AI configuration (never exposed to mobile clients)
+    ai_provider: Literal["auto", "gemini", "openai"] = Field(default="auto")
+    gemini_api_key: str = Field(default="")
+    gemini_model: str = Field(default="gemini-2.5-flash")
+    gemini_embedding_model: str = Field(default="gemini-embedding-001")
+    openai_api_key: str = Field(default="")
+    openai_model: str = Field(default="gpt-4o-mini")
+    openai_embedding_model: str = Field(default="text-embedding-3-small")
+    embedding_dimensions: int = Field(default=1536, ge=1536, le=1536)
+    enable_auto_ai_on_ingest: bool = Field(default=True)
+    ai_timeout_seconds: float = Field(default=20.0, ge=2.0, le=60.0)
+
     app_user_agent: str = Field(
-        default="SAVEBOXBot/0.3 (+https://savebox.app; compliant-metadata-fetcher)"
+        default="SAVEBOXBot/0.4 (+https://savebox.app; compliant-metadata-fetcher)"
     )
     http_timeout_seconds: float = Field(default=8.0, ge=1.0, le=30.0)
     max_html_bytes: int = Field(default=1_048_576, ge=10_000, le=5_242_880)
@@ -35,6 +48,18 @@ class Settings(BaseSettings):
         if not self.normalized_supabase_url:
             return ""
         return f"{self.normalized_supabase_url}/auth/v1/.well-known/jwks.json"
+
+    @property
+    def resolved_ai_provider(self) -> Literal["gemini", "openai"] | None:
+        if self.ai_provider == "gemini":
+            return "gemini" if self.gemini_api_key.strip() else None
+        if self.ai_provider == "openai":
+            return "openai" if self.openai_api_key.strip() else None
+        if self.gemini_api_key.strip():
+            return "gemini"
+        if self.openai_api_key.strip():
+            return "openai"
+        return None
 
 
 @lru_cache(maxsize=1)

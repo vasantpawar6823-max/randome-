@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:savebox/core/constants/social_platform.dart';
 import 'package:savebox/core/supabase/supabase_client_provider.dart';
+import 'package:savebox/features/saving/application/saving_controller.dart';
 import 'package:savebox/features/search/data/repositories/supabase_search_repository.dart';
 import 'package:savebox/features/search/domain/entities/search_mode.dart';
 import 'package:savebox/features/search/domain/entities/search_query.dart';
@@ -88,10 +89,16 @@ class SearchState {
       );
 }
 
-/// Provides the active [SearchRepository] backed by Supabase when configured.
+/// Provides the active [SearchRepository] backed by Supabase and FastAPI.
 final searchRepositoryProvider = Provider<SearchRepository>((Ref ref) {
   final SupabaseClient? client = ref.watch(supabaseClientProvider);
-  return SupabaseSearchRepository(client);
+  final String apiBaseUrl = ref.watch(apiBaseUrlProvider);
+  final SupabaseSearchRepository repository = SupabaseSearchRepository(
+    client,
+    apiBaseUrl: apiBaseUrl,
+  );
+  ref.onDispose(repository.dispose);
+  return repository;
 });
 
 /// Manages search query inputs, mode switching, platform filtering, and results.

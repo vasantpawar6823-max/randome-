@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.ai.enrichment_service import AiEnrichmentResult, AiEnrichmentService, AiProviderError
 from app.core.config import Settings, get_settings
 from app.core.security import (
     AuthenticatedUser,
@@ -36,14 +37,22 @@ def get_persistence_service(
     return SupabasePersistenceService(settings=settings)
 
 
+def get_ai_service(
+    settings: Settings = Depends(get_settings),
+) -> AiEnrichmentService:
+    return AiEnrichmentService(settings=settings)
+
+
 @router.post("/ingest", response_model=IngestSaveResponse)
 async def ingest_save(
     request: IngestSaveRequest,
     user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
     extractor: CompliantMetadataExtractor = Depends(get_metadata_extractor),
     persistence: SupabasePersistenceService = Depends(get_persistence_service),
+    ai_service: AiEnrichmentService = Depends(get_ai_service),
 ) -> IngestSaveResponse:
-    """Normalizes a shared URL, checks duplicates, extracts public metadata, and persists."""
+    """Normalizes a shared URL, checks duplicates, extracts metadata, runs AI, and persists."""
     try:
         canonical = canonicalize_url(request.shared_text)
         validate_public_http_url(canonical.canonical_url)
@@ -69,12 +78,31 @@ async def ingest_save(
             )
 
         extracted = await extractor.extract(canonical.canonical_url, canonical.platform)
+        ai_result: AiEnrichmentResult | None = None
+        if settings.enable_auto_ai_on_ingest:
+            if ai_service.is_configured:
+                try:
+                    ai_result = await ai_service.enrich_content(
+                        title=extracted.title,
+                        platform=canonical.platform.value,
+                        source_url=canonical.canonical_url,
+                        description=extracted.description,
+                        author_name=extracted.author_name,
+                        existing_hashtags=extracted.hashtags,
+                        user_notes=request.user_notes,
+                    )
+                except AiProviderError:
+                    ai_result = AiEnrichmentResult(ai_status="failed")
+            else:
+                ai_result = AiEnrichmentResult(ai_status="skipped")
+
         return await persistence.persist_or_return_duplicate(
             user=user,
             canonical=canonical,
             metadata=extracted,
             collection_id=request.collection_id,
             user_notes=request.user_notes,
+            ai_enrichment=ai_result,
         )
     except PersistenceConfigurationError as exc:
         raise HTTPException(

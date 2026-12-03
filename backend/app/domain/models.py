@@ -24,6 +24,14 @@ class ExtractionStatus(StrEnum):
     DUPLICATE = "duplicate"
 
 
+class SearchMode(StrEnum):
+    """Supported search modes across PostgreSQL FTS and pgvector."""
+
+    KEYWORD = "keyword"
+    SEMANTIC = "semantic"
+    HYBRID = "hybrid"
+
+
 class IngestSaveRequest(BaseModel):
     """Incoming payload from mobile share sheet or Quick Save sheet."""
 
@@ -98,3 +106,38 @@ class ThumbnailSignedUrlResponse(BaseModel):
 
     signed_url: str
     expires_in_seconds: int
+
+
+class EnrichItemResponse(BaseModel):
+    """Response returned by POST /api/v1/ai/enrich/{item_id}."""
+
+    item: SavedItemDTO
+    preserved_user_fields: list[str] = Field(default_factory=list)
+
+
+class SearchRequest(BaseModel):
+    """Request payload for POST /api/v1/search."""
+
+    query: str = Field(..., min_length=1, max_length=500)
+    mode: SearchMode = SearchMode.HYBRID
+    platform: SocialPlatform | None = None
+    category: str | None = None
+    collection_id: str | None = None
+    include_archived: bool = False
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class SearchResultDTO(BaseModel):
+    """Ranked search match returned by /api/v1/search."""
+
+    item: SavedItemDTO
+    mode: SearchMode
+    score: float = 0.0
+    matched_snippet: str | None = None
+
+
+class SearchResponse(BaseModel):
+    """Response returned by POST /api/v1/search."""
+
+    results: list[SearchResultDTO]
+    mode: SearchMode

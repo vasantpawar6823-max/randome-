@@ -6,6 +6,7 @@ import uuid
 
 import httpx
 
+from app.ai.enrichment_service import AiEnrichmentResult, apply_ai_enrichment_preserving_edits
 from app.core.config import Settings
 from app.core.security import AuthenticatedUser, UnsafeUrlError, validate_public_http_url
 from app.domain.models import (
@@ -13,6 +14,8 @@ from app.domain.models import (
     ExtractionStatus,
     IngestSaveResponse,
     SavedItemDTO,
+    SearchMode,
+    SearchResultDTO,
     SocialPlatform,
     ThumbnailSignedUrlResponse,
 )
@@ -72,7 +75,7 @@ def _row_to_dto(row: dict[str, Any]) -> SavedItemDTO:
 
 
 class SupabasePersistenceService:
-    """Persists ingested saves, deduplicates URLs, and uploads thumbnails to Supabase."""
+    """Persists ingested saves, AI enrichments, searches, and thumbnails in Supabase."""
 
     def __init__(
         self,
@@ -88,14 +91,20 @@ class SupabasePersistenceService:
             raise PersistenceConfigurationError("SUPABASE_URL is not configured.")
         return url
 
-    def _supabase_headers(self, user: AuthenticatedUser) -> dict[str, str]:
+    def _supabase_headers(
+        self,
+        user: AuthenticatedUser,
+        *,
+        use_user_jwt: bool = False,
+    ) -> dict[str, str]:
         service_key = self._settings.supabase_service_role_key.strip()
-        api_key = service_key or self._settings.supabase_anon_key.strip()
+        anon_key = self._settings.supabase_anon_key.strip()
+        api_key = anon_key or service_key if use_user_jwt else (service_key or anon_key)
         if not api_key:
             raise PersistenceConfigurationError(
                 "SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY must be configured."
             )
-        bearer = service_key or user.access_token
+        bearer = user.access_token if use_user_jwt else (service_key or user.access_token)
         return {
             "apikey": api_key,
             "Authorization": f"Bearer {bearer}",
@@ -130,6 +139,34 @@ class SupabasePersistenceService:
             return None
         return _row_to_dto(rows[0])
 
+    async def get_saved_item(
+        self,
+        user: AuthenticatedUser,
+        item_id: str,
+    ) -> SavedItemDTO | None:
+        base = self._base_url()
+        headers = self._supabase_headers(user)
+        async with self._client() as client:
+            resp = await client.get(
+                f"{base}/rest/v1/saved_items",
+                headers=headers,
+                params={
+                    "id": f"eq.{item_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "deleted_at": "is.null",
+                    "select": "*",
+                    "limit": "1",
+                },
+            )
+        if resp.status_code >= 400:
+            raise PersistenceUpstreamError(
+                f"Failed to fetch item ({resp.status_code}): {resp.text}"
+            )
+        rows = resp.json()
+        if not rows:
+            return None
+        return _row_to_dto(rows[0])
+
     async def persist_or_return_duplicate(
         self,
         user: AuthenticatedUser,
@@ -137,6 +174,7 @@ class SupabasePersistenceService:
         metadata: ExtractedMetadata,
         collection_id: str | None = None,
         user_notes: str | None = None,
+        ai_enrichment: AiEnrichmentResult | None = None,
     ) -> IngestSaveResponse:
         existing = await self.find_duplicate(user, canonical.canonical_url_hash)
         if existing is not None:
@@ -158,7 +196,10 @@ class SupabasePersistenceService:
             )
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        payload = {
+        edited_fields: dict[str, bool] = (
+            {"user_notes": True} if user_notes and user_notes.strip() else {}
+        )
+        payload: dict[str, Any] = {
             "id": item_id,
             "user_id": user.user_id,
             "source_url": canonical.source_url,
@@ -172,14 +213,21 @@ class SupabasePersistenceService:
             "hashtags": metadata.hashtags,
             "user_notes": user_notes.strip() if user_notes and user_notes.strip() else None,
             "ai_status": "pending",
-            "edited_fields": {"user_notes": True}
-            if user_notes and user_notes.strip()
-            else {},
+            "edited_fields": edited_fields,
             "thumbnail_url": metadata.thumbnail_url,
             "thumbnail_storage_path": storage_path,
             "metadata": metadata.raw_metadata,
             "saved_at": now_iso,
         }
+
+        if ai_enrichment is not None:
+            ai_patch, _ = apply_ai_enrichment_preserving_edits(
+                existing_category=None,
+                existing_hashtags=metadata.hashtags,
+                edited_fields=edited_fields,
+                enrichment=ai_enrichment,
+            )
+            payload.update(ai_patch)
 
         base = self._base_url()
         headers = {
@@ -195,7 +243,6 @@ class SupabasePersistenceService:
             )
 
         if resp.status_code == 409:
-            # Handle concurrent ingest race cleanly by returning the existing item.
             raced = await self.find_duplicate(user, canonical.canonical_url_hash)
             if raced is not None:
                 if collection_id:
@@ -221,6 +268,154 @@ class SupabasePersistenceService:
             is_duplicate=False,
             extraction_status=metadata.extraction_status,
         )
+
+    async def update_ai_enrichment(
+        self,
+        user: AuthenticatedUser,
+        item_id: str,
+        enrichment: AiEnrichmentResult,
+    ) -> tuple[SavedItemDTO, list[str]] | None:
+        """Applies AI metadata to [item_id] while preserving any user-edited fields."""
+        current = await self.get_saved_item(user, item_id)
+        if current is None:
+            return None
+
+        patch, preserved = apply_ai_enrichment_preserving_edits(
+            existing_category=current.category,
+            existing_hashtags=current.hashtags,
+            edited_fields=current.edited_fields,
+            enrichment=enrichment,
+        )
+
+        base = self._base_url()
+        headers = {
+            **self._supabase_headers(user),
+            "Content-Type": "application/json",
+            "Prefer": "return=representation",
+        }
+        async with self._client() as client:
+            resp = await client.patch(
+                f"{base}/rest/v1/saved_items",
+                headers=headers,
+                params={
+                    "id": f"eq.{item_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "deleted_at": "is.null",
+                },
+                json=patch,
+            )
+
+        if resp.status_code >= 400:
+            raise PersistenceUpstreamError(
+                f"Failed to update AI enrichment ({resp.status_code}): {resp.text}"
+            )
+
+        rows = resp.json()
+        if not rows:
+            return None
+        updated = _row_to_dto(rows[0] if isinstance(rows, list) else rows)
+        return updated, preserved
+
+    async def search_saved_items(
+        self,
+        *,
+        user: AuthenticatedUser,
+        query_text: str,
+        mode: SearchMode,
+        query_embedding: list[float] | None = None,
+        platform: SocialPlatform | None = None,
+        category: str | None = None,
+        collection_id: str | None = None,
+        include_archived: bool = False,
+        limit: int = 20,
+    ) -> list[SearchResultDTO]:
+        """Executes keyword FTS, pgvector semantic, or hybrid search via Supabase."""
+        base = self._base_url()
+        headers = {
+            **self._supabase_headers(user, use_user_jwt=True),
+            "Content-Type": "application/json",
+        }
+
+        if mode == SearchMode.KEYWORD:
+            params: dict[str, str] = {
+                "user_id": f"eq.{user.user_id}",
+                "deleted_at": "is.null",
+                "search_vector": f"wfts(english).{query_text}",
+                "order": "saved_at.desc",
+                "limit": str(limit),
+                "select": "*",
+            }
+            if not include_archived:
+                params["is_archived"] = "eq.false"
+            if platform is not None:
+                params["platform"] = f"eq.{platform.value}"
+            if category and category.strip():
+                params["category"] = f"ilike.{category.strip()}"
+
+            async with self._client() as client:
+                resp = await client.get(
+                    f"{base}/rest/v1/saved_items",
+                    headers=headers,
+                    params=params,
+                )
+            if resp.status_code >= 400:
+                raise PersistenceUpstreamError(
+                    f"Keyword search failed ({resp.status_code}): {resp.text}"
+                )
+            return [
+                SearchResultDTO(
+                    item=_row_to_dto(row),
+                    mode=SearchMode.KEYWORD,
+                    score=1.0,
+                    matched_snippet=row.get("ai_summary") or row.get("description"),
+                )
+                for row in resp.json()
+            ]
+
+        vector_literal = (
+            f"[{','.join(f'{v:.8f}' for v in query_embedding)}]"
+            if query_embedding is not None
+            else None
+        )
+        rpc_name = (
+            "match_saved_items"
+            if mode == SearchMode.SEMANTIC
+            else "hybrid_search_saved_items"
+        )
+        rpc_payload: dict[str, Any] = {
+            "query_embedding": vector_literal,
+            "match_count": limit,
+            "filter_platform": platform.value if platform is not None else None,
+            "filter_category": category.strip() if category and category.strip() else None,
+            "filter_collection_id": collection_id,
+            "include_archived": include_archived,
+        }
+        if mode == SearchMode.HYBRID:
+            rpc_payload["query_text"] = query_text
+
+        async with self._client() as client:
+            resp = await client.post(
+                f"{base}/rest/v1/rpc/{rpc_name}",
+                headers=headers,
+                json=rpc_payload,
+            )
+        if resp.status_code >= 400:
+            raise PersistenceUpstreamError(
+                f"RPC {rpc_name} failed ({resp.status_code}): {resp.text}"
+            )
+
+        results: list[SearchResultDTO] = []
+        for row in resp.json():
+            score_val = float(row.get("similarity") or row.get("score") or 0.0)
+            results.append(
+                SearchResultDTO(
+                    item=_row_to_dto(row),
+                    mode=mode,
+                    score=score_val,
+                    matched_snippet=row.get("ai_summary") or row.get("description"),
+                )
+            )
+        return results
 
     async def get_signed_thumbnail_url(
         self,

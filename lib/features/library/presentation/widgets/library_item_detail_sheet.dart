@@ -7,6 +7,7 @@ import 'package:savebox/core/widgets/platform_badge.dart';
 import 'package:savebox/features/library/application/library_controller.dart';
 import 'package:savebox/features/library/domain/entities/saved_item.dart';
 import 'package:savebox/features/library/domain/entities/saved_item_patch.dart';
+import 'package:savebox/features/library/domain/repositories/ai_enrichment_repository.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Signature for launching external item URLs, injectable in tests.
@@ -61,25 +62,31 @@ class _LibraryItemDetailSheetState
   late final TextEditingController _hashtagsController;
   late final TextEditingController _notesController;
 
+  late SavedItem _activeItem;
   late bool _isFavorite;
   late bool _isArchived;
   bool _isSaving = false;
+  bool _isEnriching = false;
   String? _errorMessage;
+  String? _aiStatusMessage;
+
+  bool get _isBusy => _isSaving || _isEnriching;
 
   @override
   void initState() {
     super.initState();
-    _titleController = TextEditingController(text: widget.item.title);
+    _activeItem = widget.item;
+    _titleController = TextEditingController(text: _activeItem.title);
     _descriptionController =
-        TextEditingController(text: widget.item.description ?? '');
+        TextEditingController(text: _activeItem.description ?? '');
     _categoryController =
-        TextEditingController(text: widget.item.category ?? '');
+        TextEditingController(text: _activeItem.category ?? '');
     _hashtagsController = TextEditingController(
-      text: widget.item.hashtags.join(', '),
+      text: _activeItem.hashtags.join(', '),
     );
-    _notesController = TextEditingController(text: widget.item.userNotes ?? '');
-    _isFavorite = widget.item.isFavorite;
-    _isArchived = widget.item.isArchived;
+    _notesController = TextEditingController(text: _activeItem.userNotes ?? '');
+    _isFavorite = _activeItem.isFavorite;
+    _isArchived = _activeItem.isArchived;
   }
 
   @override
@@ -93,7 +100,7 @@ class _LibraryItemDetailSheetState
   }
 
   Future<void> _openSourceUrl() async {
-    final Uri? uri = Uri.tryParse(widget.item.sourceUrl.trim());
+    final Uri? uri = Uri.tryParse(_activeItem.sourceUrl.trim());
     if (uri == null || !uri.hasScheme) {
       setState(() {
         _errorMessage = 'This item does not have a valid URL to open.';
@@ -107,7 +114,7 @@ class _LibraryItemDetailSheetState
       final bool launched = await launcher(uri);
       if (!launched && mounted) {
         setState(() {
-          _errorMessage = 'Could not open ${widget.item.sourceUrl}.';
+          _errorMessage = 'Could not open ${_activeItem.sourceUrl}.';
         });
       }
     } catch (error) {
@@ -119,7 +126,7 @@ class _LibraryItemDetailSheetState
   }
 
   SavedItemPatch _buildPatch() {
-    final SavedItem original = widget.item;
+    final SavedItem original = _activeItem;
     final String nextTitle = _titleController.text.trim();
     final String nextDescription = _descriptionController.text.trim();
     final String nextCategory = _categoryController.text.trim();
@@ -186,13 +193,49 @@ class _LibraryItemDetailSheetState
     try {
       await ref
           .read(libraryControllerProvider.notifier)
-          .updateItem(widget.item.id, patch);
+          .updateItem(_activeItem.id, patch);
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
+        _errorMessage = error.toString();
+      });
+    }
+  }
+
+  Future<void> _enrichWithAi() async {
+    setState(() {
+      _isEnriching = true;
+      _errorMessage = null;
+      _aiStatusMessage = null;
+    });
+
+    try {
+      final AiEnrichmentOutcome outcome = await ref
+          .read(libraryControllerProvider.notifier)
+          .enrichItem(_activeItem.id);
+      if (!mounted) return;
+
+      final SavedItem updated = outcome.item;
+      setState(() {
+        _activeItem = updated;
+        if (!updated.editedFields.contains('category')) {
+          _categoryController.text = updated.category ?? '';
+        }
+        if (!updated.editedFields.contains('hashtags')) {
+          _hashtagsController.text = updated.hashtags.join(', ');
+        }
+        _isEnriching = false;
+        _aiStatusMessage = outcome.preservedUserFields.isEmpty
+            ? 'AI category, summary, and tags updated.'
+            : 'AI updated (preserved edits: ${outcome.preservedUserFields.join(', ')}).';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isEnriching = false;
         _errorMessage = error.toString();
       });
     }
@@ -270,40 +313,57 @@ class _LibraryItemDetailSheetState
               spacing: AppSpacing.xs,
               runSpacing: AppSpacing.xs,
               children: [
-                PlatformBadge(platform: widget.item.platform),
-                OutlinedButton.icon(
-                  onPressed: _isSaving ? null : _openSourceUrl,
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: const Text('Open Link'),
+                PlatformBadge(platform: _activeItem.platform),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _isBusy ? null : _enrichWithAi,
+                      icon: _isEnriching
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.auto_awesome_outlined, size: 18),
+                      label: Text(_isEnriching ? 'Enriching...' : 'Enrich with AI'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _isBusy ? null : _openSourceUrl,
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('Open Link'),
+                    ),
+                  ],
                 ),
               ],
             ),
             const SizedBox(height: AppSpacing.xs),
             SelectableText(
-              widget.item.sourceUrl,
+              _activeItem.sourceUrl,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
             ),
-            if (widget.item.authorName != null ||
-                widget.item.authorHandle != null) ...[
+            if (_activeItem.authorName != null ||
+                _activeItem.authorHandle != null) ...[
               const SizedBox(height: AppSpacing.xs),
               Text(
                 <String>[
-                  if (widget.item.authorName != null &&
-                      widget.item.authorName!.isNotEmpty)
-                    widget.item.authorName!,
-                  if (widget.item.authorHandle != null &&
-                      widget.item.authorHandle!.isNotEmpty)
-                    widget.item.authorHandle!,
+                  if (_activeItem.authorName != null &&
+                      _activeItem.authorName!.isNotEmpty)
+                    _activeItem.authorName!,
+                  if (_activeItem.authorHandle != null &&
+                      _activeItem.authorHandle!.isNotEmpty)
+                    _activeItem.authorHandle!,
                 ].join(' '),
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
               ),
             ],
-            if (widget.item.aiSummary != null &&
-                widget.item.aiSummary!.trim().isNotEmpty) ...[
+            if (_activeItem.aiSummary != null &&
+                _activeItem.aiSummary!.trim().isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               Container(
                 padding: const EdgeInsets.all(AppSpacing.sm),
@@ -322,14 +382,14 @@ class _LibraryItemDetailSheetState
                     ),
                     const SizedBox(height: AppSpacing.xxs),
                     Text(
-                      widget.item.aiSummary!.trim(),
+                      _activeItem.aiSummary!.trim(),
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
                 ),
               ),
             ],
-            if (widget.item.editedFields.isNotEmpty) ...[
+            if (_activeItem.editedFields.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               Wrap(
                 spacing: AppSpacing.xxs,
@@ -342,7 +402,7 @@ class _LibraryItemDetailSheetState
                       color: colors.onSurfaceVariant,
                     ),
                   ),
-                  for (final String field in widget.item.editedFields)
+                  for (final String field in _activeItem.editedFields)
                     Chip(
                       label: Text(field),
                       visualDensity: VisualDensity.compact,
@@ -350,10 +410,26 @@ class _LibraryItemDetailSheetState
                 ],
               ),
             ],
+            if (_aiStatusMessage != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: AppRadius.card,
+                ),
+                child: Text(
+                  _aiStatusMessage!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onPrimaryContainer,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: AppSpacing.md),
             TextFormField(
               controller: _titleController,
-              enabled: !_isSaving,
+              enabled: !_isBusy,
               decoration: const InputDecoration(
                 labelText: 'Title',
               ),
@@ -367,7 +443,7 @@ class _LibraryItemDetailSheetState
             const SizedBox(height: AppSpacing.sm),
             TextFormField(
               controller: _descriptionController,
-              enabled: !_isSaving,
+              enabled: !_isBusy,
               maxLines: 3,
               minLines: 2,
               decoration: const InputDecoration(
@@ -377,18 +453,18 @@ class _LibraryItemDetailSheetState
             const SizedBox(height: AppSpacing.sm),
             TextFormField(
               controller: _categoryController,
-              enabled: !_isSaving,
+              enabled: !_isBusy,
               decoration: InputDecoration(
                 labelText: 'Category',
-                hintText: widget.item.aiCategory != null
-                    ? 'AI suggested: ${widget.item.aiCategory}'
+                hintText: _activeItem.aiCategory != null
+                    ? 'AI suggested: ${_activeItem.aiCategory}'
                     : 'e.g. Engineering, Design, Recipes',
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
             TextFormField(
               controller: _hashtagsController,
-              enabled: !_isSaving,
+              enabled: !_isBusy,
               decoration: const InputDecoration(
                 labelText: 'Hashtags',
                 hintText: 'Comma or space separated (e.g. flutter, riverpod)',
@@ -397,7 +473,7 @@ class _LibraryItemDetailSheetState
             const SizedBox(height: AppSpacing.sm),
             TextFormField(
               controller: _notesController,
-              enabled: !_isSaving,
+              enabled: !_isBusy,
               maxLines: 3,
               minLines: 2,
               decoration: const InputDecoration(
@@ -413,7 +489,7 @@ class _LibraryItemDetailSheetState
                 color: _isFavorite ? colors.error : null,
               ),
               value: _isFavorite,
-              onChanged: _isSaving
+              onChanged: _isBusy
                   ? null
                   : (bool value) => setState(() => _isFavorite = value),
             ),
@@ -422,7 +498,7 @@ class _LibraryItemDetailSheetState
               title: const Text('Archived'),
               secondary: const Icon(Icons.archive_outlined),
               value: _isArchived,
-              onChanged: _isSaving
+              onChanged: _isBusy
                   ? null
                   : (bool value) => setState(() => _isArchived = value),
             ),
@@ -447,7 +523,7 @@ class _LibraryItemDetailSheetState
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _isSaving ? null : _confirmAndDelete,
+                    onPressed: _isBusy ? null : _confirmAndDelete,
                     icon: const Icon(Icons.delete_outline),
                     label: const Text(
                       'Delete',
@@ -460,7 +536,7 @@ class _LibraryItemDetailSheetState
                 Expanded(
                   flex: 2,
                   child: FilledButton(
-                    onPressed: _isSaving ? null : _saveChanges,
+                    onPressed: _isBusy ? null : _saveChanges,
                     child: _isSaving
                         ? const SizedBox(
                             height: 18,

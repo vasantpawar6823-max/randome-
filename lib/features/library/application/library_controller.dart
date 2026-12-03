@@ -6,16 +6,31 @@ import 'package:savebox/core/supabase/supabase_client_provider.dart';
 import 'package:savebox/features/auth/application/auth_controller.dart';
 import 'package:savebox/features/auth/domain/entities/auth_session_state.dart';
 import 'package:savebox/features/dashboard/application/dashboard_controller.dart';
+import 'package:savebox/features/library/data/repositories/fastapi_ai_enrichment_repository.dart';
 import 'package:savebox/features/library/data/repositories/supabase_library_repository.dart';
 import 'package:savebox/features/library/domain/entities/saved_item.dart';
 import 'package:savebox/features/library/domain/entities/saved_item_patch.dart';
+import 'package:savebox/features/library/domain/repositories/ai_enrichment_repository.dart';
 import 'package:savebox/features/library/domain/repositories/library_repository.dart';
+import 'package:savebox/features/saving/application/saving_controller.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 
 /// Provides the active [LibraryRepository] backed by the nullable Supabase client.
 final libraryRepositoryProvider = Provider<LibraryRepository>((Ref ref) {
   final SupabaseClient? client = ref.watch(supabaseClientProvider);
   return SupabaseLibraryRepository(client);
+});
+
+/// Provides the [AiEnrichmentRepository] backed by the FastAPI AI endpoint.
+final aiEnrichmentRepositoryProvider = Provider<AiEnrichmentRepository>((Ref ref) {
+  final SupabaseClient? client = ref.watch(supabaseClientProvider);
+  final String apiBaseUrl = ref.watch(apiBaseUrlProvider);
+  final FastApiAiEnrichmentRepository repository = FastApiAiEnrichmentRepository(
+    supabaseClient: client,
+    apiBaseUrl: apiBaseUrl,
+  );
+  ref.onDispose(repository.dispose);
+  return repository;
 });
 
 /// Active filter and sort selections for the Library screen.
@@ -214,14 +229,28 @@ class LibraryController extends AsyncNotifier<LibraryViewState> {
     final LibraryRepository repository = ref.read(libraryRepositoryProvider);
     final SavedItem updated = await repository.updateItem(id, patch);
     if (!ref.mounted) return updated;
+    _applyUpdatedItem(updated);
+    return updated;
+  }
 
+  /// Triggers server-side AI enrichment for [id] while preserving user edits.
+  Future<AiEnrichmentOutcome> enrichItem(String id) async {
+    final AiEnrichmentRepository aiRepository =
+        ref.read(aiEnrichmentRepositoryProvider);
+    final AiEnrichmentOutcome outcome = await aiRepository.enrichItem(id);
+    if (!ref.mounted) return outcome;
+    _applyUpdatedItem(outcome.item);
+    return outcome;
+  }
+
+  void _applyUpdatedItem(SavedItem updated) {
     final LibraryFilterState filter = ref.read(libraryFilterProvider);
     final LibraryViewState? current = state.asData?.value;
     if (current != null) {
       final bool matchesFilter = _matchesFilter(updated, filter);
       final List<SavedItem> nextItems = <SavedItem>[
         for (final SavedItem item in current.items)
-          if (item.id == id) ...[
+          if (item.id == updated.id) ...[
             if (matchesFilter) updated,
           ] else
             item,
@@ -236,7 +265,6 @@ class LibraryController extends AsyncNotifier<LibraryViewState> {
     }
 
     ref.invalidate(dashboardControllerProvider);
-    return updated;
   }
 
   /// Toggles the favorite flag for [item].

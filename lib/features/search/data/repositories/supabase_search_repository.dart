@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:savebox/core/config/app_config.dart';
 import 'package:savebox/core/constants/social_platform.dart';
 import 'package:savebox/features/library/domain/entities/saved_item.dart';
@@ -18,7 +22,7 @@ class SearchConfigurationException implements Exception {
   String toString() => message;
 }
 
-/// Thrown when semantic search is requested before Phase 4 backend/pgvector setup.
+/// Thrown when semantic search is unavailable due to missing backend/AI config.
 class SemanticSearchUnavailableException implements Exception {
   const SemanticSearchUnavailableException(this.message);
 
@@ -38,18 +42,29 @@ class SearchFailureException implements Exception {
   String toString() => message;
 }
 
-/// Supabase-backed [SearchRepository] supporting PostgreSQL FTS keyword search
-/// and honest Phase 4 semantic-search dependency reporting.
+/// Signature for reading the current user's Bearer access token.
+typedef SearchAccessTokenProvider = String? Function();
+
+/// Supabase + FastAPI-backed [SearchRepository] supporting PostgreSQL FTS
+/// keyword search and Phase 4 pgvector AI semantic search.
 class SupabaseSearchRepository implements SearchRepository {
-  const SupabaseSearchRepository(
+  SupabaseSearchRepository(
     this._client, {
     this.apiBaseUrl = AppConfig.apiBaseUrl,
-    this.semanticRpcName,
-  });
+    this.semanticRpcName = 'match_saved_items',
+    http.Client? httpClient,
+    this.accessTokenProvider,
+    this.requestTimeout = const Duration(seconds: 20),
+  })  : _httpClient = httpClient ?? http.Client(),
+        _ownsHttpClient = httpClient == null;
 
   final SupabaseClient? _client;
   final String apiBaseUrl;
   final String? semanticRpcName;
+  final http.Client _httpClient;
+  final bool _ownsHttpClient;
+  final SearchAccessTokenProvider? accessTokenProvider;
+  final Duration requestTimeout;
 
   /// Default explanation surfaced when semantic search dependencies are absent.
   static const String defaultSemanticUnavailableMessage =
@@ -58,12 +73,19 @@ class SupabaseSearchRepository implements SearchRepository {
   /// Whether Supabase cloud search is configured.
   bool get isCloudConfigured => _client != null;
 
-  /// Whether both cloud storage and Phase 4 semantic RPC/backend are configured.
+  /// Whether both cloud/auth and Phase 4 FastAPI backend URL are configured.
   bool get isSemanticConfigured =>
-      _client != null &&
-      apiBaseUrl.trim().isNotEmpty &&
+      (_client != null || accessTokenProvider != null) &&
+      _normalizeBaseUrl(apiBaseUrl).isNotEmpty &&
       semanticRpcName != null &&
       semanticRpcName!.trim().isNotEmpty;
+
+  /// Releases the internally constructed HTTP client, if any.
+  void dispose() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+  }
 
   @override
   Future<List<SearchResult>> search(SearchQuery query) async {
@@ -158,8 +180,9 @@ class SupabaseSearchRepository implements SearchRepository {
       );
     }
 
-    final SupabaseClient client = _client!;
-    if (client.auth.currentUser == null) {
+    final String? accessToken = (accessTokenProvider ??
+        () => _client?.auth.currentSession?.accessToken)();
+    if (accessToken == null || accessToken.trim().isEmpty) {
       throw const SearchFailureException(
         'Sign in with your SAVEBOX account to search your saved items.',
       );
@@ -168,50 +191,113 @@ class SupabaseSearchRepository implements SearchRepository {
       return const <SearchResult>[];
     }
 
-    try {
-      final Object? response = await client.rpc<Object?>(
-        semanticRpcName!,
-        params: <String, dynamic>{
-          'query_text': query.text.trim(),
-          'filter_platform': query.platform?.id,
-          'filter_category': query.category,
-          'filter_collection_id': query.collectionId,
-          'match_count': query.limit,
-          'match_offset': query.offset,
-        },
-      );
+    final String baseUrl = _normalizeBaseUrl(apiBaseUrl);
+    final Uri endpoint = Uri.parse('$baseUrl/api/v1/search');
+    final Map<String, dynamic> payload = <String, dynamic>{
+      'query': query.text.trim(),
+      'mode': 'semantic',
+      if (query.platform != null) 'platform': query.platform!.id,
+      if (query.category != null && query.category!.trim().isNotEmpty)
+        'category': query.category!.trim(),
+      if (query.collectionId != null && query.collectionId!.trim().isNotEmpty)
+        'collection_id': query.collectionId!.trim(),
+      'limit': query.limit < 1 ? 20 : query.limit,
+    };
 
-      if (response is! List<Object?>) {
+    final http.Response response;
+    try {
+      response = await _httpClient
+          .post(
+            endpoint,
+            headers: <String, String>{
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer ${accessToken.trim()}',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(requestTimeout);
+    } on TimeoutException {
+      throw const SearchFailureException(
+        'Semantic search timed out while contacting the SAVEBOX backend.',
+      );
+    } on http.ClientException catch (error) {
+      throw SearchFailureException(
+        'Could not reach SAVEBOX search backend: ${error.message}',
+      );
+    } catch (error) {
+      throw SearchFailureException('Semantic search failed: $error');
+    }
+
+    if (response.statusCode == 503) {
+      throw SemanticSearchUnavailableException(_extractErrorDetail(response));
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw SearchFailureException(_extractErrorDetail(response));
+    }
+
+    try {
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Expected JSON object from search API.');
+      }
+      final Object? rawResults = decoded['results'];
+      if (rawResults is! List<Object?>) {
         return const <SearchResult>[];
       }
 
       final List<SearchResult> results = <SearchResult>[];
-      for (final Object? entry in response) {
+      for (final Object? entry in rawResults) {
         if (entry is Map) {
-          final Map<String, dynamic> row = Map<String, dynamic>.from(entry);
-          final SavedItem item = mapSavedItemRow(row);
-          final double score = (row['similarity'] as num?)?.toDouble() ??
-              (row['score'] as num?)?.toDouble() ??
-              0.0;
-          results.add(
-            SearchResult(
-              item: item,
-              mode: SearchMode.semantic,
-              score: score,
-              matchedSnippet: buildMatchedSnippet(item, query.text.trim()),
-            ),
-          );
+          final Map<String, dynamic> map = Map<String, dynamic>.from(entry);
+          final Object? rawItem = map['item'];
+          if (rawItem is Map) {
+            final SavedItem item = mapSavedItemRow(
+              Map<String, dynamic>.from(rawItem),
+            );
+            final double score = (map['score'] as num?)?.toDouble() ?? 0.0;
+            final String? snippet = (map['matched_snippet'] as String?) ??
+                buildMatchedSnippet(item, query.text.trim());
+            results.add(
+              SearchResult(
+                item: item,
+                mode: SearchMode.semantic,
+                score: score,
+                matchedSnippet: snippet,
+              ),
+            );
+          }
         }
       }
       return results;
-    } on PostgrestException catch (error) {
-      if (error.code == '42883' || error.code == 'PGRST202') {
-        throw const SemanticSearchUnavailableException(
-          defaultSemanticUnavailableMessage,
-        );
-      }
-      throw SearchFailureException(error.message);
+    } on FormatException catch (error) {
+      throw SearchFailureException(
+        'Invalid response from search backend: ${error.message}',
+      );
     }
+  }
+
+  static String _normalizeBaseUrl(String raw) {
+    String trimmed = raw.trim();
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
+
+  static String _extractErrorDetail(http.Response response) {
+    try {
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic> && decoded['detail'] is String) {
+        final String detail = (decoded['detail'] as String).trim();
+        if (detail.isNotEmpty) {
+          return detail;
+        }
+      }
+    } on FormatException {
+      // Fall through to status code message.
+    }
+    return 'Search backend returned HTTP ${response.statusCode}.';
   }
 
   /// Extracts a concise matching snippet from an item's text fields for [queryText].
