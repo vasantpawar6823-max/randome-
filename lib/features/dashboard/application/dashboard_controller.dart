@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:savebox/core/constants/social_platform.dart';
+import 'package:savebox/core/storage/database_provider.dart';
+import 'package:savebox/core/storage/savebox_database.dart';
 import 'package:savebox/core/supabase/supabase_client_provider.dart';
+import 'package:savebox/core/sync/sync_engine.dart';
 import 'package:savebox/features/auth/application/auth_controller.dart';
 import 'package:savebox/features/auth/domain/entities/auth_session_state.dart';
 import 'package:savebox/features/dashboard/data/repositories/empty_dashboard_repository.dart';
+import 'package:savebox/features/dashboard/data/repositories/offline_first_dashboard_repository.dart';
 import 'package:savebox/features/dashboard/data/repositories/supabase_dashboard_repository.dart';
 import 'package:savebox/features/dashboard/domain/entities/dashboard_overview.dart';
 import 'package:savebox/features/dashboard/domain/repositories/dashboard_repository.dart';
@@ -12,8 +18,8 @@ import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 
 /// Provides the active [DashboardRepository] implementation.
 ///
-/// Uses [SupabaseDashboardRepository] when cloud credentials are configured and
-/// the user is signed in, falling back cleanly to [EmptyDashboardRepository].
+/// Uses [OfflineFirstDashboardRepository] over [SupabaseDashboardRepository]
+/// when cloud credentials, auth, and Drift SQLite are active.
 final dashboardRepositoryProvider = Provider<DashboardRepository>((Ref ref) {
   final bool isCloudConfigured = ref.watch(cloudConfiguredProvider);
   final SupabaseClient? client = ref.watch(supabaseClientProvider);
@@ -22,9 +28,27 @@ final dashboardRepositoryProvider = Provider<DashboardRepository>((Ref ref) {
   if (!isCloudConfigured || client == null || !authSession.isAuthenticated) {
     return EmptyDashboardRepository(isCloudConfigured: isCloudConfigured);
   }
-  return SupabaseDashboardRepository(
+  final SupabaseDashboardRepository remote = SupabaseDashboardRepository(
     client,
     isCloudConfigured: isCloudConfigured,
+  );
+  final SaveboxDatabase? db = ref.watch(localDatabaseProvider);
+  final String? userId = authSession.user?.id;
+  if (db == null || userId == null) {
+    return remote;
+  }
+  return OfflineFirstDashboardRepository(
+    remote: remote,
+    database: db,
+    userId: userId,
+    onOfflineFallback: (String error) {
+      unawaited(
+        ref.read(syncControllerProvider.notifier).markOfflinePending(
+              userId,
+              error,
+            ),
+      );
+    },
   );
 });
 

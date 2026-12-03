@@ -20,5 +20,6 @@
    - Python FastAPI service validating Supabase JWTs and public HTTP(S) URLs against SSRF, canonicalizing URLs and computing SHA-256 `canonical_url_hash`, deduplicating per user without overwriting `edited_fields`, extracting compliant oEmbed/OpenGraph metadata, uploading thumbnails to private Supabase Storage, and serving semantic/hybrid search (`POST /api/v1/saves/ingest`, `POST /api/v1/ai/enrich/{item_id}`, `POST /api/v1/search`, `GET /api/v1/saves/{item_id}/thumbnail-url`).
 6. **AI Processing (`backend/app/ai/` — Phase 4)**
    - Server-side Gemini/OpenAI categorization, hashtag normalization, concise summaries, and 1536-dim `pgvector` embeddings. User-edited fields (`edited_fields`) are strictly preserved via `apply_ai_enrichment_preserving_edits`.
-7. **Local Storage & Sync (`lib/core/storage/`, `lib/core/sync/` — Planned Phase 5)**
-   - Drift SQLite offline tables, outbox queue, and delta synchronization.
+7. **Local Storage & Sync (`lib/core/storage/`, `lib/core/sync/` — Phase 5)**
+   - Drift SQLite database (`SaveboxDatabase` + `localDatabaseProvider`) caching `LocalSavedItems`, `LocalCollections`, `LocalCollectionItems`, FIFO `SyncOutbox`, and `SyncCursors`, plus local disk thumbnail caching via `ThumbnailCacheService`.
+   - `OfflineFirstLibraryRepository`, `OfflineFirstCollectionsRepository`, `OfflineFirstDashboardRepository`, and `OfflineFirstSearchRepository` wrap remote repositories for offline SQLite fallback and optimistic mutations, coordinated by `SyncEngine` & `SyncController` with `edited_fields` / `syncDirty` preservation.

@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:savebox/core/storage/database_provider.dart';
+import 'package:savebox/core/storage/savebox_database.dart';
 import 'package:savebox/core/supabase/supabase_client_provider.dart';
+import 'package:savebox/core/sync/sync_engine.dart';
 import 'package:savebox/features/auth/application/auth_controller.dart';
 import 'package:savebox/features/auth/domain/entities/auth_session_state.dart';
+import 'package:savebox/features/collections/data/repositories/offline_first_collections_repository.dart';
 import 'package:savebox/features/collections/data/repositories/supabase_collections_repository.dart';
 import 'package:savebox/features/collections/domain/entities/user_collection.dart';
 import 'package:savebox/features/collections/domain/repositories/collections_repository.dart';
@@ -13,10 +19,29 @@ typedef CollectionItemsFetcher = Future<List<SavedItem>> Function(
   String collectionId,
 );
 
-/// Provides the active [CollectionsRepository] backed by Supabase when configured.
+/// Provides the active [CollectionsRepository] backed by Supabase and Drift cache.
 final collectionsRepositoryProvider = Provider<CollectionsRepository>((Ref ref) {
   final SupabaseClient? client = ref.watch(supabaseClientProvider);
-  return SupabaseCollectionsRepository(client);
+  final SupabaseCollectionsRepository remote =
+      SupabaseCollectionsRepository(client);
+  final SaveboxDatabase? db = ref.watch(localDatabaseProvider);
+  final String? userId = ref.watch(authSessionStateProvider).user?.id;
+  if (db == null || userId == null) {
+    return remote;
+  }
+  return OfflineFirstCollectionsRepository(
+    remote: remote,
+    database: db,
+    userId: userId,
+    onOfflineFallback: (String error) {
+      unawaited(
+        ref.read(syncControllerProvider.notifier).markOfflinePending(
+              userId,
+              error,
+            ),
+      );
+    },
+  );
 });
 
 /// Provides the loader for items inside a collection detail view.
@@ -29,6 +54,18 @@ final collectionItemsFetcherProvider = Provider<CollectionItemsFetcher>((
       ref.watch(collectionsRepositoryProvider);
   if (repository is SupabaseCollectionsRepository) {
     return repository.fetchCollectionItems;
+  }
+  if (repository is OfflineFirstCollectionsRepository) {
+    final SupabaseClient? client = ref.watch(supabaseClientProvider);
+    final SupabaseCollectionsRepository remote =
+        SupabaseCollectionsRepository(client);
+    return (String collectionId) async {
+      try {
+        return await remote.fetchCollectionItems(collectionId);
+      } catch (_) {
+        return repository.fetchLocalItemsForCollection(collectionId);
+      }
+    };
   }
   return (_) async => const <SavedItem>[];
 });
@@ -57,7 +94,10 @@ class CollectionsController extends AsyncNotifier<List<UserCollection>> {
     if (!isCloudConfigured) {
       return const <UserCollection>[];
     }
-    if (session.isConfigured && !session.isAuthenticated && repository is SupabaseCollectionsRepository) {
+    if (session.isConfigured &&
+        !session.isAuthenticated &&
+        (repository is SupabaseCollectionsRepository ||
+            repository is OfflineFirstCollectionsRepository)) {
       return const <UserCollection>[];
     }
     return repository.fetchCollections();

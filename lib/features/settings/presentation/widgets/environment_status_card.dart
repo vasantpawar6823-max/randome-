@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:savebox/core/sync/sync_engine.dart';
 import 'package:savebox/core/theme/app_colors.dart';
+import 'package:savebox/features/dashboard/application/dashboard_controller.dart';
+import 'package:savebox/features/library/application/library_controller.dart';
 import 'package:savebox/features/settings/application/settings_providers.dart';
 import 'package:savebox/features/settings/domain/entities/settings_status.dart';
 
@@ -14,6 +17,7 @@ class EnvironmentStatusCard extends ConsumerWidget {
     final SettingsEnvironmentStatus env = ref.watch(
       settingsEnvironmentStatusProvider,
     );
+    final SyncStatus syncStatus = ref.watch(syncControllerProvider);
     final ColorScheme colors = Theme.of(context).colorScheme;
 
     return Card(
@@ -56,10 +60,33 @@ class EnvironmentStatusCard extends ConsumerWidget {
           ListTile(
             leading: Icon(
               Icons.storage_outlined,
-              color: colors.onSurfaceVariant,
+              color: env.isOfflineStorageReady
+                  ? AppColors.success
+                  : colors.onSurfaceVariant,
             ),
             title: const Text('Offline Storage (Drift / SQLite)'),
             subtitle: Text(env.offlineStorageSummary),
+            trailing: env.isOfflineStorageReady
+                ? TextButton.icon(
+                    onPressed: syncStatus.isSyncing
+                        ? null
+                        : () async {
+                            await ref
+                                .read(syncControllerProvider.notifier)
+                                .syncNow();
+                            ref.invalidate(dashboardControllerProvider);
+                            ref.invalidate(libraryControllerProvider);
+                          },
+                    icon: syncStatus.isSyncing
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync, size: 18),
+                    label: Text(syncStatus.isSyncing ? 'Syncing' : 'Sync'),
+                  )
+                : null,
           ),
         ],
       ),

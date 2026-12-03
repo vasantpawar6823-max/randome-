@@ -1,8 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:savebox/core/constants/social_platform.dart';
+import 'package:savebox/core/storage/database_provider.dart';
+import 'package:savebox/core/storage/savebox_database.dart';
 import 'package:savebox/core/supabase/supabase_client_provider.dart';
+import 'package:savebox/core/sync/sync_engine.dart';
+import 'package:savebox/features/auth/application/auth_controller.dart';
 import 'package:savebox/features/saving/application/saving_controller.dart';
+import 'package:savebox/features/search/data/repositories/offline_first_search_repository.dart';
 import 'package:savebox/features/search/data/repositories/supabase_search_repository.dart';
 import 'package:savebox/features/search/domain/entities/search_mode.dart';
 import 'package:savebox/features/search/domain/entities/search_query.dart';
@@ -89,7 +96,7 @@ class SearchState {
       );
 }
 
-/// Provides the active [SearchRepository] backed by Supabase and FastAPI.
+/// Provides the active [SearchRepository] backed by Supabase, FastAPI, and Drift cache.
 final searchRepositoryProvider = Provider<SearchRepository>((Ref ref) {
   final SupabaseClient? client = ref.watch(supabaseClientProvider);
   final String apiBaseUrl = ref.watch(apiBaseUrlProvider);
@@ -98,7 +105,25 @@ final searchRepositoryProvider = Provider<SearchRepository>((Ref ref) {
     apiBaseUrl: apiBaseUrl,
   );
   ref.onDispose(repository.dispose);
-  return repository;
+
+  final SaveboxDatabase? db = ref.watch(localDatabaseProvider);
+  final String? userId = ref.watch(authSessionStateProvider).user?.id;
+  if (db == null || userId == null) {
+    return repository;
+  }
+  return OfflineFirstSearchRepository(
+    remote: repository,
+    database: db,
+    userId: userId,
+    onOfflineFallback: (String error) {
+      unawaited(
+        ref.read(syncControllerProvider.notifier).markOfflinePending(
+              userId,
+              error,
+            ),
+      );
+    },
+  );
 });
 
 /// Manages search query inputs, mode switching, platform filtering, and results.

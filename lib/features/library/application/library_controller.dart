@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:savebox/core/constants/social_platform.dart';
+import 'package:savebox/core/storage/database_provider.dart';
+import 'package:savebox/core/storage/savebox_database.dart';
+import 'package:savebox/core/storage/thumbnail_cache_service.dart';
 import 'package:savebox/core/supabase/supabase_client_provider.dart';
+import 'package:savebox/core/sync/sync_engine.dart';
 import 'package:savebox/features/auth/application/auth_controller.dart';
 import 'package:savebox/features/auth/domain/entities/auth_session_state.dart';
 import 'package:savebox/features/dashboard/application/dashboard_controller.dart';
 import 'package:savebox/features/library/data/repositories/fastapi_ai_enrichment_repository.dart';
+import 'package:savebox/features/library/data/repositories/offline_first_library_repository.dart';
 import 'package:savebox/features/library/data/repositories/supabase_library_repository.dart';
 import 'package:savebox/features/library/domain/entities/saved_item.dart';
 import 'package:savebox/features/library/domain/entities/saved_item_patch.dart';
@@ -15,10 +22,31 @@ import 'package:savebox/features/library/domain/repositories/library_repository.
 import 'package:savebox/features/saving/application/saving_controller.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 
-/// Provides the active [LibraryRepository] backed by the nullable Supabase client.
+/// Provides the active [LibraryRepository] backed by Supabase and Drift offline cache.
 final libraryRepositoryProvider = Provider<LibraryRepository>((Ref ref) {
   final SupabaseClient? client = ref.watch(supabaseClientProvider);
-  return SupabaseLibraryRepository(client);
+  final SupabaseLibraryRepository remote = SupabaseLibraryRepository(client);
+  final SaveboxDatabase? db = ref.watch(localDatabaseProvider);
+  final String? userId = ref.watch(authSessionStateProvider).user?.id;
+  if (db == null || userId == null) {
+    return remote;
+  }
+  final ThumbnailCacheService? thumbCache =
+      ref.watch(thumbnailCacheServiceProvider);
+  return OfflineFirstLibraryRepository(
+    remote: remote,
+    database: db,
+    userId: userId,
+    thumbnailCache: thumbCache,
+    onOfflineFallback: (String error) {
+      unawaited(
+        ref.read(syncControllerProvider.notifier).markOfflinePending(
+              userId,
+              error,
+            ),
+      );
+    },
+  );
 });
 
 /// Provides the [AiEnrichmentRepository] backed by the FastAPI AI endpoint.

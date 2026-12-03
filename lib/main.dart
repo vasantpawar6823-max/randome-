@@ -6,7 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:savebox/app.dart';
 import 'package:savebox/core/router/app_router.dart';
 import 'package:savebox/core/router/app_routes.dart';
+import 'package:savebox/core/storage/database_provider.dart';
+import 'package:savebox/core/storage/savebox_database.dart';
 import 'package:savebox/core/supabase/supabase_client_provider.dart';
+import 'package:savebox/core/sync/sync_engine.dart';
 import 'package:savebox/core/theme/theme_mode_provider.dart';
 import 'package:savebox/features/auth/application/auth_controller.dart';
 import 'package:savebox/features/auth/domain/entities/auth_session_state.dart';
@@ -18,10 +21,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// into shared core and settings providers.
 List<Override> buildAppProviderOverrides({
   SharedPreferences? sharedPreferences,
+  SaveboxDatabase? localDatabase,
 }) {
   return <Override>[
     if (sharedPreferences != null)
       sharedPreferencesProvider.overrideWithValue(sharedPreferences),
+    if (localDatabase != null)
+      localDatabaseProvider.overrideWithValue(localDatabase),
+    if (localDatabase != null)
+      settingsEnvironmentStatusProvider.overrideWith((Ref ref) {
+        final bool isCloudConfigured = ref.watch(settingsCloudConfiguredProvider);
+        final bool isApiConfigured = ref.watch(settingsApiConfiguredProvider);
+        final SyncStatus sync = ref.watch(syncControllerProvider);
+        final String summary = sync.pendingOutboxCount > 0
+            ? 'Active — ${sync.cachedItemsCount} cached items, ${sync.pendingOutboxCount} pending sync'
+            : 'Active — ${sync.cachedItemsCount} cached items synced';
+        return SettingsEnvironmentStatus(
+          isCloudConfigured: isCloudConfigured,
+          isApiConfigured: isApiConfigured,
+          isOfflineStorageReady: true,
+          offlineStorageSummary: summary,
+        );
+      }),
     settingsAccountStatusProvider.overrideWith((Ref ref) {
       final AuthSessionState auth = ref.watch(authSessionStateProvider);
       return SettingsAccountStatus(
@@ -57,10 +78,14 @@ List<Override> buildAppProviderOverrides({
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final SaveboxDatabase localDb = SaveboxDatabase.open();
   await initializeSupabaseIfConfigured();
   runApp(
     ProviderScope(
-      overrides: buildAppProviderOverrides(sharedPreferences: prefs),
+      overrides: buildAppProviderOverrides(
+        sharedPreferences: prefs,
+        localDatabase: localDb,
+      ),
       child: const SaveboxApp(),
     ),
   );

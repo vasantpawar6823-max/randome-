@@ -27,15 +27,20 @@
    - Mobile OS Share integration: Android `AndroidManifest.xml` (`singleTask` + `ACTION_SEND` `text/*`), iOS `Runner/Info.plist`, `ios/ShareExtension/ShareViewController.swift`, `ios/ShareExtension/Info.plist`, and `docs/SHARING_SETUP.md`
    - Verified with `flutter analyze` (0 issues), 103 passing Flutter unit and widget tests (`test/`), and 34 passing `pytest` tests (`backend/tests/`)
 
-4. **Phase 4 — AI Intelligence (Completed in this milestone)**
+4. **Phase 4 — AI Intelligence (Completed)**
    - Supabase RPC migration (`supabase/migrations/0003_semantic_search_rpc.sql`): `match_saved_items` (`pgvector` cosine similarity) and `hybrid_search_saved_items` (`tsvector` + `pgvector` weighted ranking) running as `SECURITY INVOKER` with RLS enforced for `authenticated`
    - Server-side Gemini / OpenAI enrichment (`backend/app/ai/enrichment_service.py`): structured JSON categorization, summaries, hashtag normalization, and 1536-dim embeddings (`gemini-embedding-001` / `text-embedding-3-small`), auto-invoked on `/api/v1/saves/ingest` when configured and via `POST /api/v1/ai/enrich/{item_id}`
    - Strict user-edit preservation (`apply_ai_enrichment_preserving_edits`): AI updates never overwrite `category`, `hashtags`, `title`, `description`, or `user_notes` marked in `edited_fields`
    - Hybrid & semantic search API (`POST /api/v1/search`) + Flutter wiring (`SupabaseSearchRepository` semantic backend calls, `FastApiAiEnrichmentRepository`, and `"Enrich with AI"` action in `LibraryItemDetailSheet`)
    - Verified with `flutter analyze` (0 issues), 108 passing Flutter unit and widget tests, and 39 passing `pytest` tests
 
-5. **Phase 5 — Offline Storage & Cross-Device Sync (Planned)**
-   - Drift SQLite local database, cached thumbnails, outbox queue, and delta sync
+5. **Phase 5 — Offline Storage & Cross-Device Sync (Completed in this milestone)**
+   - Drift SQLite schema & codegen (`lib/core/storage/savebox_database.dart`, `savebox_database.g.dart` via `dart run build_runner build`) with `LocalSavedItems`, `LocalCollections`, `LocalCollectionItems`, `SyncOutbox`, and `SyncCursors`, wired at app startup via `localDatabaseProvider` (`buildAppProviderOverrides` in `lib/main.dart`)
+   - Local `ThumbnailCacheService` (`lib/core/storage/thumbnail_cache_service.dart`) storing cached HTTP(S) thumbnails under `<appSupportDir>/thumbnails/<itemId>.<ext>` with size/MIME bounds and deduplicated fetches
+   - `SyncEngine` & `SyncController` (`lib/core/sync/sync_engine.dart`) replaying FIFO `SyncOutbox` mutations (`saved_item`, `collection`, `collection_item`), running incremental `updated_at` delta pulls from Supabase, preserving unpushed `syncDirty` local edits, and caching thumbnails
+   - Offline-first repository wrappers (`OfflineFirstLibraryRepository`, `OfflineFirstCollectionsRepository`, `OfflineFirstDashboardRepository`, `OfflineFirstSearchRepository`) providing transparent SQLite reads/keyword search and optimistic offline mutations
+   - Live sync status & manual sync triggers in `EnvironmentStatusCard` (`SettingsScreen`) and Dashboard/Library `SyncStatusPill` + `OfflineStatusBanner`
+   - Verified with `flutter analyze` (0 issues), 113 passing Flutter unit and widget tests, and 39 passing `pytest` tests
 
 6. **Phase 6 — Testing, Security Hardening & Deployment (Planned)**
    - Android APK/AppBundle and iOS Share Extension verification, RLS/security audit, sync reliability tests

@@ -301,7 +301,6 @@ class SupabaseSearchRepository implements SearchRepository {
   }
 
   /// Extracts a concise matching snippet from an item's text fields for [queryText].
-  @visibleForTesting
   static String? buildMatchedSnippet(SavedItem item, String queryText) {
     final List<String> candidates = <String>[
       if (item.aiSummary != null && item.aiSummary!.trim().isNotEmpty)
