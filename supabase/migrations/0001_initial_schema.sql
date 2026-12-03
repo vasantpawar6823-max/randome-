@@ -25,6 +25,7 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   NEW.updated_at = timezone('utc', now());
@@ -58,6 +59,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.saved_items_update_search_vector()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   NEW.search_vector :=
