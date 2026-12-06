@@ -53,7 +53,7 @@ class EnvironmentStatusCard extends ConsumerWidget {
             subtitle: Text(
               env.isApiConfigured
                   ? 'Configured via SAVEBOX_API_BASE_URL'
-                  : 'Not configured (scheduled for Phase 3)',
+                  : 'Not configured — pass SAVEBOX_API_BASE_URL via --dart-define',
             ),
           ),
           const Divider(),
