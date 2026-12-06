@@ -1,0 +1,5 @@
+# Copy this file to android/key.properties (never commit real key.properties or *.jks)
+storePassword=your-store-password
+keyPassword=your-key-password
+keyAlias=upload
+storeFile=../savebox-upload-keystore.jks

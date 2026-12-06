@@ -34,10 +34,10 @@ adb shell am start \
   -a android.intent.action.SEND \
   -t text/plain \
   --es android.intent.extra.TEXT "Check this out https://youtu.be/dQw4w9WgXcQ?si=test" \
-  com.example.savebox
+  com.savebox.app
 ```
 
-(Replace `com.example.savebox` with your configured `applicationId` from `android/app/build.gradle.kts` if customized.)
+(Replace `com.savebox.app` with your configured `applicationId` from `android/app/build.gradle.kts` if customized.)
 
 When delivered (cold start or warm resume), `ShareIntentCoordinator` extracts the text, opens `QuickSaveSheet` pre-filled with the shared URL, shows the detected `PlatformBadge`, and submits to `POST /api/v1/saves/ingest`.
 

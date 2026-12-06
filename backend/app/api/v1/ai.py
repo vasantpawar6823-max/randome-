@@ -1,7 +1,10 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.ai.enrichment_service import AiEnrichmentService, AiProviderError
 from app.api.v1.saves import get_ai_service, get_persistence_service
+from app.core.rate_limit import enforce_ai_rate_limit
 from app.core.security import AuthenticatedUser, get_current_user
 from app.domain.models import EnrichItemResponse
 from app.services.supabase_persistence import (
@@ -15,8 +18,9 @@ router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 
 @router.post("/enrich/{item_id}", response_model=EnrichItemResponse)
 async def enrich_saved_item(
-    item_id: str,
+    item_id: uuid.UUID,
     user: AuthenticatedUser = Depends(get_current_user),
+    _: None = Depends(enforce_ai_rate_limit),
     ai_service: AiEnrichmentService = Depends(get_ai_service),
     persistence: SupabasePersistenceService = Depends(get_persistence_service),
 ) -> EnrichItemResponse:
@@ -31,7 +35,7 @@ async def enrich_saved_item(
         )
 
     try:
-        item = await persistence.get_saved_item(user, item_id)
+        item = await persistence.get_saved_item(user, str(item_id))
     except PersistenceConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -66,7 +70,7 @@ async def enrich_saved_item(
         ) from exc
 
     try:
-        updated = await persistence.update_ai_enrichment(user, item_id, enrichment)
+        updated = await persistence.update_ai_enrichment(user, str(item_id), enrichment)
     except PersistenceConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

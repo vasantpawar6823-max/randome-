@@ -6,6 +6,7 @@ from app.ai.enrichment_service import (
     AiProviderError,
 )
 from app.api.v1.saves import get_ai_service, get_persistence_service
+from app.core.rate_limit import enforce_standard_rate_limit
 from app.core.security import AuthenticatedUser, get_current_user
 from app.domain.models import SearchMode, SearchRequest, SearchResponse
 from app.services.supabase_persistence import (
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/api/v1/search", tags=["search"])
 async def search_saved_items(
     request: SearchRequest,
     user: AuthenticatedUser = Depends(get_current_user),
+    _: None = Depends(enforce_standard_rate_limit),
     ai_service: AiEnrichmentService = Depends(get_ai_service),
     persistence: SupabasePersistenceService = Depends(get_persistence_service),
 ) -> SearchResponse:

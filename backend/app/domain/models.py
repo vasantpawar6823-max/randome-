@@ -1,7 +1,17 @@
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
-from pydantic import BaseModel, Field
+import uuid
+from pydantic import BaseModel, Field, field_validator
+
+
+def _validate_optional_uuid(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    return str(uuid.UUID(stripped))
 
 
 class SocialPlatform(StrEnum):
@@ -50,6 +60,11 @@ class IngestSaveRequest(BaseModel):
         max_length=4000,
         description="Optional user notes added during save.",
     )
+
+    @field_validator("collection_id")
+    @classmethod
+    def _validate_collection_id(cls, value: str | None) -> str | None:
+        return _validate_optional_uuid(value)
 
 
 class ExtractedMetadata(BaseModel):
@@ -125,6 +140,11 @@ class SearchRequest(BaseModel):
     collection_id: str | None = None
     include_archived: bool = False
     limit: int = Field(default=20, ge=1, le=50)
+
+    @field_validator("collection_id")
+    @classmethod
+    def _validate_collection_id(cls, value: str | None) -> str | None:
+        return _validate_optional_uuid(value)
 
 
 class SearchResultDTO(BaseModel):

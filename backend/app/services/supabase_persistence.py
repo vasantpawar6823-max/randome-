@@ -1,10 +1,24 @@
 from datetime import datetime, timezone
+import logging
 import mimetypes
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urljoin
 import uuid
 
 import httpx
+
+logger = logging.getLogger(__name__)
+
+
+def _raise_upstream(operation: str, resp: httpx.Response) -> NoReturn:
+    logger.warning(
+        "Supabase upstream error during %s (status=%s)",
+        operation,
+        resp.status_code,
+    )
+    raise PersistenceUpstreamError(
+        f"Supabase upstream error during {operation} (HTTP {resp.status_code})."
+    )
 
 from app.ai.enrichment_service import AiEnrichmentResult, apply_ai_enrichment_preserving_edits
 from app.core.config import Settings
@@ -95,16 +109,17 @@ class SupabasePersistenceService:
         self,
         user: AuthenticatedUser,
         *,
-        use_user_jwt: bool = False,
+        use_user_jwt: bool = True,
     ) -> dict[str, str]:
         service_key = self._settings.supabase_service_role_key.strip()
         anon_key = self._settings.supabase_anon_key.strip()
-        api_key = anon_key or service_key if use_user_jwt else (service_key or anon_key)
+        prefer_user_jwt = use_user_jwt and bool(user.access_token.strip())
+        api_key = anon_key or service_key if prefer_user_jwt else (service_key or anon_key)
         if not api_key:
             raise PersistenceConfigurationError(
                 "SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY must be configured."
             )
-        bearer = user.access_token if use_user_jwt else (service_key or user.access_token)
+        bearer = user.access_token if prefer_user_jwt else (service_key or user.access_token)
         return {
             "apikey": api_key,
             "Authorization": f"Bearer {bearer}",
@@ -116,7 +131,7 @@ class SupabasePersistenceService:
         canonical_url_hash: str,
     ) -> SavedItemDTO | None:
         base = self._base_url()
-        headers = self._supabase_headers(user)
+        headers = self._supabase_headers(user, use_user_jwt=True)
         params = {
             "user_id": f"eq.{user.user_id}",
             "canonical_url_hash": f"eq.{canonical_url_hash}",
@@ -131,9 +146,7 @@ class SupabasePersistenceService:
                 params=params,
             )
         if resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"Duplicate check failed ({resp.status_code}): {resp.text}"
-            )
+            _raise_upstream("duplicate lookup", resp)
         rows = resp.json()
         if not rows:
             return None
@@ -145,7 +158,7 @@ class SupabasePersistenceService:
         item_id: str,
     ) -> SavedItemDTO | None:
         base = self._base_url()
-        headers = self._supabase_headers(user)
+        headers = self._supabase_headers(user, use_user_jwt=True)
         async with self._client() as client:
             resp = await client.get(
                 f"{base}/rest/v1/saved_items",
@@ -159,9 +172,7 @@ class SupabasePersistenceService:
                 },
             )
         if resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"Failed to fetch item ({resp.status_code}): {resp.text}"
-            )
+            _raise_upstream("item lookup", resp)
         rows = resp.json()
         if not rows:
             return None
@@ -254,9 +265,7 @@ class SupabasePersistenceService:
                 )
 
         if resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"Failed to insert saved_item ({resp.status_code}): {resp.text}"
-            )
+            _raise_upstream("saving item", resp)
 
         rows = resp.json()
         created_dto = _row_to_dto(rows[0] if isinstance(rows, list) else rows)
@@ -306,9 +315,7 @@ class SupabasePersistenceService:
             )
 
         if resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"Failed to update AI enrichment ({resp.status_code}): {resp.text}"
-            )
+            _raise_upstream("AI enrichment update", resp)
 
         rows = resp.json()
         if not rows:
@@ -359,9 +366,7 @@ class SupabasePersistenceService:
                     params=params,
                 )
             if resp.status_code >= 400:
-                raise PersistenceUpstreamError(
-                    f"Keyword search failed ({resp.status_code}): {resp.text}"
-                )
+                _raise_upstream("keyword search", resp)
             return [
                 SearchResultDTO(
                     item=_row_to_dto(row),
@@ -400,9 +405,7 @@ class SupabasePersistenceService:
                 json=rpc_payload,
             )
         if resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"RPC {rpc_name} failed ({resp.status_code}): {resp.text}"
-            )
+            _raise_upstream(f"RPC {rpc_name}", resp)
 
         results: list[SearchResultDTO] = []
         for row in resp.json():
@@ -423,7 +426,7 @@ class SupabasePersistenceService:
         item_id: str,
     ) -> ThumbnailSignedUrlResponse | None:
         base = self._base_url()
-        headers = self._supabase_headers(user)
+        headers = self._supabase_headers(user, use_user_jwt=True)
         async with self._client() as client:
             item_resp = await client.get(
                 f"{base}/rest/v1/saved_items",
@@ -437,9 +440,7 @@ class SupabasePersistenceService:
                 },
             )
             if item_resp.status_code >= 400:
-                raise PersistenceUpstreamError(
-                    f"Failed to fetch item ({item_resp.status_code}): {item_resp.text}"
-                )
+                _raise_upstream("thumbnail item lookup", item_resp)
             rows = item_resp.json()
             if not rows:
                 return None
@@ -454,9 +455,7 @@ class SupabasePersistenceService:
                 json={"expiresIn": ttl},
             )
         if sign_resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"Failed to sign thumbnail ({sign_resp.status_code}): {sign_resp.text}"
-            )
+            _raise_upstream("thumbnail signing", sign_resp)
         signed_path = str(sign_resp.json().get("signedURL") or "")
         if not signed_path:
             return None
@@ -477,12 +476,29 @@ class SupabasePersistenceService:
         collection_id: str,
     ) -> None:
         base = self._base_url()
+        auth_headers = self._supabase_headers(user, use_user_jwt=True)
         headers = {
-            **self._supabase_headers(user),
+            **auth_headers,
             "Content-Type": "application/json",
             "Prefer": "resolution=ignore-duplicates",
         }
         async with self._client() as client:
+            # Defense in depth: verify caller owns the target collection before linking.
+            col_check = await client.get(
+                f"{base}/rest/v1/collections",
+                headers=auth_headers,
+                params={
+                    "id": f"eq.{collection_id}",
+                    "user_id": f"eq.{user.user_id}",
+                    "select": "id",
+                    "limit": "1",
+                },
+            )
+            if col_check.status_code >= 400:
+                _raise_upstream("collection ownership check", col_check)
+            if not col_check.json():
+                raise PersistenceUpstreamError("Target collection was not found for user.")
+
             resp = await client.post(
                 f"{base}/rest/v1/collection_items",
                 headers=headers,
@@ -493,9 +509,7 @@ class SupabasePersistenceService:
                 },
             )
         if resp.status_code >= 400:
-            raise PersistenceUpstreamError(
-                f"Failed to attach item to collection ({resp.status_code}): {resp.text}"
-            )
+            _raise_upstream("collection attach", resp)
 
     async def _download_and_upload_thumbnail(
         self,

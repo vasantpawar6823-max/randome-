@@ -169,7 +169,7 @@ async def test_openai_enrichment_and_unconfigured_skip() -> None:
 
 def test_ai_enrich_endpoint_preserves_user_edits_and_semantic_search_uses_user_jwt() -> None:
     row_state: dict[str, Any] = {
-        "id": "item-1",
+        "id": "11111111-1111-4111-8111-111111111111",
         "user_id": "user-uuid-1",
         "source_url": "https://example.com/post",
         "canonical_url": "https://example.com/post",
@@ -266,7 +266,10 @@ def test_ai_enrich_endpoint_preserves_user_edits_and_semantic_search_uses_user_j
     client = TestClient(app)
     headers = {"Authorization": f"Bearer {user_token}"}
 
-    enrich_resp = client.post("/api/v1/ai/enrich/item-1", headers=headers)
+    enrich_resp = client.post(
+        "/api/v1/ai/enrich/11111111-1111-4111-8111-111111111111",
+        headers=headers,
+    )
     assert enrich_resp.status_code == 200
     body = enrich_resp.json()
     assert body["preserved_user_fields"] == ["category"]

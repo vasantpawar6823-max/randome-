@@ -1,7 +1,10 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.ai.enrichment_service import AiEnrichmentResult, AiEnrichmentService, AiProviderError
 from app.core.config import Settings, get_settings
+from app.core.rate_limit import enforce_ai_rate_limit, enforce_standard_rate_limit
 from app.core.security import (
     AuthenticatedUser,
     UnsafeUrlError,
@@ -47,6 +50,7 @@ def get_ai_service(
 async def ingest_save(
     request: IngestSaveRequest,
     user: AuthenticatedUser = Depends(get_current_user),
+    _: None = Depends(enforce_ai_rate_limit),
     settings: Settings = Depends(get_settings),
     extractor: CompliantMetadataExtractor = Depends(get_metadata_extractor),
     persistence: SupabasePersistenceService = Depends(get_persistence_service),
@@ -118,13 +122,14 @@ async def ingest_save(
 
 @router.get("/{item_id}/thumbnail-url", response_model=ThumbnailSignedUrlResponse)
 async def get_thumbnail_url(
-    item_id: str,
+    item_id: uuid.UUID,
     user: AuthenticatedUser = Depends(get_current_user),
+    _: None = Depends(enforce_standard_rate_limit),
     persistence: SupabasePersistenceService = Depends(get_persistence_service),
 ) -> ThumbnailSignedUrlResponse:
     """Returns a short-lived signed URL for an item's private Storage thumbnail."""
     try:
-        signed = await persistence.get_signed_thumbnail_url(user, item_id)
+        signed = await persistence.get_signed_thumbnail_url(user, str(item_id))
     except PersistenceConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

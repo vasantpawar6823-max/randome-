@@ -34,7 +34,7 @@
    - Hybrid & semantic search API (`POST /api/v1/search`) + Flutter wiring (`SupabaseSearchRepository` semantic backend calls, `FastApiAiEnrichmentRepository`, and `"Enrich with AI"` action in `LibraryItemDetailSheet`)
    - Verified with `flutter analyze` (0 issues), 108 passing Flutter unit and widget tests, and 39 passing `pytest` tests
 
-5. **Phase 5 — Offline Storage & Cross-Device Sync (Completed in this milestone)**
+5. **Phase 5 — Offline Storage & Cross-Device Sync (Completed)**
    - Drift SQLite schema & codegen (`lib/core/storage/savebox_database.dart`, `savebox_database.g.dart` via `dart run build_runner build`) with `LocalSavedItems`, `LocalCollections`, `LocalCollectionItems`, `SyncOutbox`, and `SyncCursors`, wired at app startup via `localDatabaseProvider` (`buildAppProviderOverrides` in `lib/main.dart`)
    - Local `ThumbnailCacheService` (`lib/core/storage/thumbnail_cache_service.dart`) storing cached HTTP(S) thumbnails under `<appSupportDir>/thumbnails/<itemId>.<ext>` with size/MIME bounds and deduplicated fetches
    - `SyncEngine` & `SyncController` (`lib/core/sync/sync_engine.dart`) replaying FIFO `SyncOutbox` mutations (`saved_item`, `collection`, `collection_item`), running incremental `updated_at` delta pulls from Supabase, preserving unpushed `syncDirty` local edits, and caching thumbnails
@@ -42,5 +42,10 @@
    - Live sync status & manual sync triggers in `EnvironmentStatusCard` (`SettingsScreen`) and Dashboard/Library `SyncStatusPill` + `OfflineStatusBanner`
    - Verified with `flutter analyze` (0 issues), 113 passing Flutter unit and widget tests, and 39 passing `pytest` tests
 
-6. **Phase 6 — Testing, Security Hardening & Deployment (Planned)**
-   - Android APK/AppBundle and iOS Share Extension verification, RLS/security audit, sync reliability tests
+6. **Phase 6 — Testing, Security Hardening & Deployment (Completed in this milestone)**
+   - Backend security hardening: `APP_ENV` production readiness validation (`/ready`), per-user/IP sliding-window rate limiting (`backend/app/core/rate_limit.py`), HTTP security response headers, strict `uuid.UUID` validation on `item_id` & `collection_id`, RLS-enforced user-JWT persistence + `attach_to_collection` ownership check + sanitized upstream error messages (`backend/app/services/supabase_persistence.py`), and multi-stage non-root `backend/Dockerfile` + `.dockerignore`
+   - Android release hardening: added `INTERNET` permission and `android:allowBackup="false"` in `AndroidManifest.xml`, updated `applicationId = "com.savebox.app"`, added `key.properties` signing support (`android/key.properties.example`), R8 shrinking (`isMinifyEnabled`, `isShrinkResources`), and Drift/SQLite `proguard-rules.pro`
+   - Supabase multi-tenant verification script (`supabase/tests/rls_and_rpc_verification.sql`) + live `get_advisors` security audit (`0` lints)
+   - Reliability & security regression tests: `test/core/sync/sync_conflict_and_retry_test.dart` (partial outbox retry & dirty-row pull conflict preservation) and `backend/tests/test_security_hardening.py` (headers, `/ready`, UUID validation, 429 quotas, collection ownership, sanitized errors)
+   - CI/CD & release docs: `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, updated `docs/SHARING_SETUP.md`
+   - Verified with `flutter analyze` (0 issues), 115 passing Flutter unit and widget tests, and 43 passing `pytest` tests
